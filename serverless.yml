@@ -1,0 +1,199 @@
+service: pragma-users-serverless
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-2
+  environment:
+    USERS_TABLE: ${self:service}-table
+    SQS_QUEUE_URL:
+      Ref: UserCreationQueue
+    SNS_TOPIC_ARN:
+      Ref: UserNotificationTopic
+
+plugins:
+  - serverless-iam-roles-per-function
+
+package:
+  individually: true
+  patterns:
+    - '!.git/**'
+    - '!java-app/**'
+    - '!node_modules/**'
+    - '!.serverless/**'
+
+functions:
+  # --- JAVA FUNCTIONS ---
+  getUser:
+    handler: com.pragma.handler.UserHandler::getUser
+    runtime: java11
+    package:
+      artifact: java-app/build/libs/users-api-1.0-SNAPSHOT.jar
+    events:
+      - httpApi:
+          path: /users/{id}
+          method: GET
+    iamRoleStatements:
+      - Effect: Allow
+        Action:
+          - dynamodb:GetItem
+        Resource: !GetAtt UsersTable.Arn
+
+  createUser:
+    handler: com.pragma.handler.UserHandler::createUser
+    runtime: java11
+    package:
+      artifact: java-app/build/libs/users-api-1.0-SNAPSHOT.jar
+    events:
+      - httpApi:
+          path: /users
+          method: POST
+    iamRoleStatements:
+      - Effect: Allow
+        Action:
+          - dynamodb:PutItem
+        Resource: !GetAtt UsersTable.Arn
+      - Effect: Allow
+        Action:
+          - sqs:SendMessage
+        Resource: !GetAtt UserCreationQueue.Arn
+
+  # --- NODE FUNCTIONS ---
+  updateUser:
+    handler: node-app/index.updateUser
+    package:
+      patterns:
+        - 'node-app/**'
+        - '!node-app/package*.json'
+    events:
+      - httpApi:
+          path: /users/{id}
+          method: PUT
+    iamRoleStatements:
+      - Effect: Allow
+        Action:
+          - dynamodb:UpdateItem
+        Resource: !GetAtt UsersTable.Arn
+
+  deleteUser:
+    handler: node-app/index.deleteUser
+    package:
+      patterns:
+        - 'node-app/**'
+        - '!node-app/package*.json'
+    events:
+      - httpApi:
+          path: /users/{id}
+          method: DELETE
+    iamRoleStatements:
+      - Effect: Allow
+        Action:
+          - dynamodb:DeleteItem
+        Resource: !GetAtt UsersTable.Arn
+
+  # --- WORKER (SQS -> SNS) ---
+  sendEmailWorker:
+    handler: node-app/index.sendEmailWorker
+    package:
+      patterns:
+        - 'node-app/**'
+        - '!node-app/package*.json'
+    events:
+      - sqs:
+          arn: !GetAtt UserCreationQueue.Arn
+          batchSize: 1
+    iamRoleStatements:
+      - Effect: Allow
+        Action:
+          - sqs:ReceiveMessage
+          - sqs:DeleteMessage
+          - sqs:GetQueueAttributes
+        Resource: !GetAtt UserCreationQueue.Arn
+      - Effect: Allow
+        Action:
+          - sns:Publish
+        Resource: !Ref UserNotificationTopic
+
+resources:
+  Resources:
+    # 1. DynamoDB (Privada por defecto, acceso solo via IAM)
+    UsersTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:service}-table
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        BillingMode: PAY_PER_REQUEST
+
+    # 2. SQS Queue
+    UserCreationQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-queue
+
+    # 3. SNS Topic
+    UserNotificationTopic:
+      Type: AWS::SNS::Topic
+      Properties:
+        TopicName: ${self:service}-topic
+        Subscription:
+          - Protocol: email
+            Endpoint: "brayan.barco@pragma.com.co"
+
+    # 4. SQS Queue Policy - Solo createUser puede enviar, solo sendEmailWorker puede recibir
+    UserCreationQueuePolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - !Ref UserCreationQueue
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Sid: AllowCreateUserToSendMessages
+              Effect: Allow
+              Principal:
+                Service: lambda.amazonaws.com
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt UserCreationQueue.Arn
+              Condition:
+                ArnEquals:
+                  "aws:SourceArn": !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${self:service}-${sls:stage}-createUser"
+            - Sid: AllowSendEmailWorkerToReceive
+              Effect: Allow
+              Principal:
+                Service: lambda.amazonaws.com
+              Action:
+                - sqs:ReceiveMessage
+                - sqs:DeleteMessage
+                - sqs:GetQueueAttributes
+              Resource: !GetAtt UserCreationQueue.Arn
+              Condition:
+                ArnEquals:
+                  "aws:SourceArn": !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${self:service}-${sls:stage}-sendEmailWorker"
+
+    # 5. SNS Topic Policy - Solo sendEmailWorker puede publicar
+    UserNotificationTopicPolicy:
+      Type: AWS::SNS::TopicPolicy
+      Properties:
+        Topics:
+          - !Ref UserNotificationTopic
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Sid: AllowSendEmailWorkerToPublish
+              Effect: Allow
+              Principal:
+                Service: lambda.amazonaws.com
+              Action:
+                - sns:Publish
+              Resource: !Ref UserNotificationTopic
+              Condition:
+                ArnEquals:
+                  "aws:SourceArn": !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${self:service}-${sls:stage}-sendEmailWorker"
+

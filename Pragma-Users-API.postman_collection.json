@@ -1,0 +1,292 @@
+{
+  "info": {
+    "name": "Pragma Users Serverless API",
+    "_postman_id": "pragma-users-api-collection",
+    "description": "API Serverless para gestión de usuarios con AWS Lambda, DynamoDB, SQS y SNS",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Crear Usuario (Java Lambda)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "    var jsonData = pm.response.json();",
+              "    pm.environment.set(\"user_id\", jsonData.id);",
+              "    ",
+              "    pm.test(\"Status code es 201\", function () {",
+              "        pm.response.to.have.status(201);",
+              "    });",
+              "    ",
+              "    pm.test(\"Respuesta contiene ID\", function () {",
+              "        pm.expect(jsonData).to.have.property('id');",
+              "        pm.expect(jsonData.id).to.be.a('string');",
+              "    });",
+              "    ",
+              "    pm.test(\"Mensaje de confirmación presente\", function () {",
+              "        pm.expect(jsonData).to.have.property('message');",
+              "        pm.expect(jsonData.message).to.include('created');",
+              "    });",
+              "    ",
+              "    console.log(\"✅ Usuario creado con ID:\", jsonData.id);",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Juan Perez\",\n  \"email\": \"juan.perez@pragma.com.co\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/users",
+          "host": ["{{base_url}}"],
+          "path": ["users"]
+        },
+        "description": "Crea un nuevo usuario en DynamoDB y envía un mensaje a SQS para notificación por email.\n\n**Tecnología**: Java 11\n**Lambda**: createUser\n**Acciones**:\n1. Genera UUID único\n2. Guarda en DynamoDB\n3. Envía mensaje a SQS\n4. Worker Lambda envía email via SNS"
+      },
+      "response": []
+    },
+    {
+      "name": "2. Obtener Usuario (Java Lambda)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code es 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Usuario tiene todos los campos\", function () {",
+              "    var jsonData = pm.response.json();",
+              "    pm.expect(jsonData).to.have.property('id');",
+              "    pm.expect(jsonData).to.have.property('name');",
+              "    pm.expect(jsonData).to.have.property('email');",
+              "});",
+              "",
+              "pm.test(\"Email es válido\", function () {",
+              "    var jsonData = pm.response.json();",
+              "    pm.expect(jsonData.email).to.match(/^[\\w-\\.]+@([\\w-]+\\.)+[\\w-]{2,4}$/);",
+              "});",
+              "",
+              "console.log(\"✅ Usuario obtenido:\", pm.response.json());"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/users/{{user_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["users", "{{user_id}}"]
+        },
+        "description": "Obtiene un usuario por su ID desde DynamoDB.\n\n**Tecnología**: Java 11\n**Lambda**: getUser\n**Acción**: Consulta DynamoDB con GetItem"
+      },
+      "response": []
+    },
+    {
+      "name": "3. Actualizar Usuario (Node.js Lambda)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code es 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Mensaje de confirmación presente\", function () {",
+              "    var jsonData = pm.response.json();",
+              "    pm.expect(jsonData).to.have.property('message');",
+              "    pm.expect(jsonData.message).to.include('Updated');",
+              "});",
+              "",
+              "console.log(\"✅ Usuario actualizado correctamente\");"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Juan Carlos Perez\",\n  \"email\": \"juanc.perez@pragma.com.co\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/users/{{user_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["users", "{{user_id}}"]
+        },
+        "description": "Actualiza los datos de un usuario existente en DynamoDB.\n\n**Tecnología**: Node.js 18\n**Lambda**: updateUser\n**Acción**: UpdateItem en DynamoDB"
+      },
+      "response": []
+    },
+    {
+      "name": "4. Verificar Actualización",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Datos actualizados correctamente\", function () {",
+              "    var jsonData = pm.response.json();",
+              "    pm.expect(jsonData.name).to.eql(\"Juan Carlos Perez\");",
+              "    pm.expect(jsonData.email).to.eql(\"juanc.perez@pragma.com.co\");",
+              "});",
+              "",
+              "console.log(\"✅ Actualización verificada:\", pm.response.json());"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/users/{{user_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["users", "{{user_id}}"]
+        },
+        "description": "Verifica que los cambios se aplicaron correctamente."
+      },
+      "response": []
+    },
+    {
+      "name": "5. Eliminar Usuario (Node.js Lambda)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code es 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test(\"Mensaje de confirmación presente\", function () {",
+              "    var jsonData = pm.response.json();",
+              "    pm.expect(jsonData).to.have.property('message');",
+              "    pm.expect(jsonData.message).to.include('Deleted');",
+              "});",
+              "",
+              "console.log(\"✅ Usuario eliminado correctamente\");"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/users/{{user_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["users", "{{user_id}}"]
+        },
+        "description": "Elimina un usuario de DynamoDB.\n\n**Tecnología**: Node.js 18\n**Lambda**: deleteUser\n**Acción**: DeleteItem en DynamoDB"
+      },
+      "response": []
+    },
+    {
+      "name": "6. Verificar Eliminación (404)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code es 404 (usuario no existe)\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "",
+              "pm.test(\"Mensaje indica que no se encontró\", function () {",
+              "    var jsonData = pm.response.json();",
+              "    pm.expect(jsonData.message).to.include('not found');",
+              "});",
+              "",
+              "console.log(\"✅ Usuario eliminado exitosamente (404 confirmado)\");"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/users/{{user_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["users", "{{user_id}}"]
+        },
+        "description": "Verifica que el usuario ya no existe (debe devolver 404)."
+      },
+      "response": []
+    },
+    {
+      "name": "⚠️ Prueba de Error - Usuario Inexistente",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code es 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "",
+              "console.log(\"✅ Manejo de error 404 funcional\");"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/users/usuario-que-no-existe-123",
+          "host": ["{{base_url}}"],
+          "path": ["users", "usuario-que-no-existe-123"]
+        },
+        "description": "Prueba el manejo de errores cuando se busca un usuario que no existe."
+      },
+      "response": []
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://zqpikeeqa3.execute-api.us-east-2.amazonaws.com",
+      "type": "string"
+    },
+    {
+      "key": "user_id",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}
+

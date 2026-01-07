@@ -1,0 +1,37 @@
+plugins {
+    id 'java'
+    id 'com.github.johnrengelman.shadow' version '7.1.2'
+}
+
+group = 'com.pragma'
+version = '1.0-SNAPSHOT'
+sourceCompatibility = '11'
+targetCompatibility = '11'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'com.amazonaws:aws-lambda-java-core:1.2.2'
+    implementation 'com.amazonaws:aws-lambda-java-events:3.11.0'
+    implementation 'com.amazonaws:aws-java-sdk-dynamodb:1.12.500'
+    implementation 'com.amazonaws:aws-java-sdk-sqs:1.12.500'
+    implementation 'com.google.code.gson:gson:2.10.1'
+}
+
+shadowJar {
+    archiveBaseName.set('users-api')
+    archiveVersion.set('1.0-SNAPSHOT')
+    archiveClassifier.set('')
+}
+
+tasks.register('buildZip') {
+    dependsOn shadowJar
+    doLast {
+        println "JAR built at: ${shadowJar.archiveFile.get().asFile.path}"
+    }
+}
+
+build.dependsOn shadowJar
+
