@@ -11,33 +11,47 @@
 
 ## 📚 Documentación Completa
 
-### Para Principiantes
-👉 **[GUÍA COMPLETA PARA PRINCIPIANTES](./GUIA-COMPLETA-PRINCIPIANTES.md)** - Comienza aquí si:
-- Es tu primera vez con Serverless
-- Solo has trabajado con Spring Boot
-- Quieres entender cómo funciona todo desde cero
-- Incluye comparación detallada con programación tradicional
+### 📄 Documentos Disponibles
 
-### Resumen del Proyecto
-📋 **[RESUMEN COMPLETO](./RESUMEN-COMPLETO.md)** - Información técnica detallada:
-- Arquitectura implementada
-- Recursos AWS desplegados
-- Validación de requisitos
-- Métricas de rendimiento
+1. **[COMANDOS-UTILES.md](./COMANDOS-UTILES.md)** 🛠️ - Guía rápida de comandos y operaciones
+2. **[COMPARACION-SERVERLESS-VS-CLOUDFORMATION.md](./COMPARACION-SERVERLESS-VS-CLOUDFORMATION.md)** 📊 - Comparación técnica detallada
+3. **[cloudformation/README.md](./cloudformation/README.md)** 📘 - Guía completa de CloudFormation
 
-### Validación de Seguridad
-🔒 **[VALIDACIÓN DE SEGURIDAD](./VALIDACION-SEGURIDAD.md)** - Certificación de seguridad:
-- Validación de todas las políticas de acceso
-- Verificación de Least Privilege
-- Pruebas de seguridad ejecutadas
-- **Estado: 100% CUMPLIDO** ✅
+---
 
-### Despliegue Exitoso
-✅ **[DEPLOYMENT SUCCESS](./DEPLOYMENT-SUCCESS.md)** - Confirmación del despliegue:
-- URL del API Gateway
-- Resultados de pruebas
-- Comandos útiles
-- Flujo de eventos verificado
+### 🎯 Dos Opciones de Despliegue Equivalentes
+
+Este proyecto implementa la **misma arquitectura serverless** de dos formas diferentes para que aprendas ambos enfoques:
+
+#### 🟢 Opción 1: Serverless Framework (YA DESPLEGADO ✅)
+- ✅ Más simple y conciso (~200 líneas)
+- ✅ Gestión automática de recursos
+- ✅ Plugins y ecosistema rico
+- 📄 **Archivos**: `serverless.yml`, `deploy.bat`
+- 🌐 **URL**: https://j2tfrqvvjd.execute-api.us-east-2.amazonaws.com
+- 📊 **Stack**: pragma-users-serverless-dev
+
+**Para redesplegar:**
+```powershell
+npx serverless deploy
+```
+
+#### 🔵 Opción 2: CloudFormation Puro (✅ DESPLEGADO)
+- ✅ Control explícito de cada recurso (~700 líneas)
+- ✅ 100% AWS nativo (sin dependencias externas)
+- ✅ Ideal para entornos empresariales
+- 📁 **Carpeta**: `cloudformation/`
+- 📄 **Guía**: **[cloudformation/README.md](./cloudformation/README.md)**
+- 📊 **Stack**: pragma-users-cloudformation
+- 🌐 **URL**: https://7a10hy4un9.execute-api.us-east-2.amazonaws.com
+
+**Para redesplegar:**
+```powershell
+cd cloudformation
+powershell -ExecutionPolicy Bypass -File .\deploy.ps1
+```
+
+**📌 NOTA**: Ambos stacks pueden **coexistir sin problemas** ya que usan nombres diferentes. Serverless usa `pragma-users-serverless-dev` y CloudFormation usa `pragma-users-cloudformation`.
 
 ---
 
@@ -204,9 +218,6 @@ Este script ejecutará:
 2. Selecciona **"Run collection"**
 3. Click en **"Run Pragma Users..."**
 4. Verás los resultados en tiempo real
-
-**📖 Guía Detallada**: Ver [GUIA-COMPLETA-PRINCIPIANTES.md](./GUIA-COMPLETA-PRINCIPIANTES.md#guia-de-pruebas-con-postman)
-
 ---
 
 ### Opción 3: cURL / PowerShell
@@ -424,7 +435,7 @@ Este proyecto es de uso educativo para Pragma.
 
 ## 👥 Autor
 
-**Pragma - Equipo de Desarrollo**  
+**Pragma - Brayan Barco**  
 📧 Contacto: brayan.barco@pragma.com.co
 
 ---
@@ -440,8 +451,6 @@ Este proyecto es de uso educativo para Pragma.
 ---
 
 **¡Gracias por usar Pragma Users Serverless API!** 🚀
-
-Si tienes preguntas, revisa la [Guía Completa para Principiantes](./GUIA-COMPLETA-PRINCIPIANTES.md).
 
 ```
 
