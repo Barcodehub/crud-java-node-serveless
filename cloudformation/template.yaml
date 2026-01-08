@@ -1,0 +1,574 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Pragma Users API - Arquitectura Serverless Event-Driven con CloudFormation'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    Description: Ambiente de despliegue
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+
+  NotificationEmail:
+    Type: String
+    Default: brayan.barco@pragma.com.co
+    Description: Email para recibir notificaciones SNS
+
+  LambdaCodeBucket:
+    Type: String
+    Default: pragma-lambda-code-bucket
+    Description: Bucket S3 donde están los archivos ZIP de las Lambdas
+
+  JavaLambdaS3Key:
+    Type: String
+    Default: java/users-api-1.0-SNAPSHOT.jar
+    Description: Ruta del JAR de Java en S3
+
+  NodeLambdaS3Key:
+    Type: String
+    Default: node/lambda.zip
+    Description: Ruta del ZIP de Node.js en S3
+
+Resources:
+  # ============================================
+  # 1. DYNAMODB TABLE
+  # ============================================
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-users-table'
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      Tags:
+        - Key: Project
+          Value: PragmaUsersAPI
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================
+  # 2. SQS QUEUE
+  # ============================================
+  UserCreationQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-user-creation-queue'
+      VisibilityTimeout: 300
+      MessageRetentionPeriod: 345600  # 4 días
+      Tags:
+        - Key: Project
+          Value: PragmaUsersAPI
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================
+  # 3. SNS TOPIC
+  # ============================================
+  UserNotificationTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${AWS::StackName}-user-notifications'
+      DisplayName: User Notifications
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref NotificationEmail
+      Tags:
+        - Key: Project
+          Value: PragmaUsersAPI
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================
+  # 4. IAM ROLES PARA LAMBDAS
+  # ============================================
+
+  # Role para getUser (solo lectura DynamoDB)
+  GetUserLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-getUser-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DynamoDBReadPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource: !GetAtt UsersTable.Arn
+
+  # Role para createUser (escritura DynamoDB + envío SQS)
+  CreateUserLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-createUser-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DynamoDBWriteSQSSendPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource: !GetAtt UsersTable.Arn
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt UserCreationQueue.Arn
+
+  # Role para updateUser (actualización DynamoDB)
+  UpdateUserLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-updateUser-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DynamoDBUpdatePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt UsersTable.Arn
+
+  # Role para deleteUser (borrado DynamoDB)
+  DeleteUserLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-deleteUser-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DynamoDBDeletePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:DeleteItem
+                Resource: !GetAtt UsersTable.Arn
+
+  # Role para sendEmailWorker (lectura SQS + publicación SNS)
+  SendEmailWorkerLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-sendEmailWorker-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: SQSReceiveSNSPublishPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt UserCreationQueue.Arn
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref UserNotificationTopic
+
+  # ============================================
+  # 5. FUNCIONES LAMBDA
+  # ============================================
+
+  # Lambda getUser (Java)
+  GetUserFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-getUser'
+      Runtime: java11
+      Handler: com.pragma.handler.UserHandler::getUser
+      Role: !GetAtt GetUserLambdaRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref JavaLambdaS3Key
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref UsersTable
+      Timeout: 30
+      MemorySize: 1024
+      Tags:
+        - Key: Project
+          Value: PragmaUsersAPI
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Lambda createUser (Java)
+  CreateUserFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-createUser'
+      Runtime: java11
+      Handler: com.pragma.handler.UserHandler::createUser
+      Role: !GetAtt CreateUserLambdaRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref JavaLambdaS3Key
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref UsersTable
+          SQS_QUEUE_URL: !Ref UserCreationQueue
+      Timeout: 30
+      MemorySize: 1024
+      Tags:
+        - Key: Project
+          Value: PragmaUsersAPI
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Lambda updateUser (Node.js)
+  UpdateUserFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-updateUser'
+      Runtime: nodejs18.x
+      Handler: index.updateUser
+      Role: !GetAtt UpdateUserLambdaRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref NodeLambdaS3Key
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref UsersTable
+      Timeout: 30
+      MemorySize: 512
+      Tags:
+        - Key: Project
+          Value: PragmaUsersAPI
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Lambda deleteUser (Node.js)
+  DeleteUserFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-deleteUser'
+      Runtime: nodejs18.x
+      Handler: index.deleteUser
+      Role: !GetAtt DeleteUserLambdaRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref NodeLambdaS3Key
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref UsersTable
+      Timeout: 30
+      MemorySize: 512
+      Tags:
+        - Key: Project
+          Value: PragmaUsersAPI
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Lambda sendEmailWorker (Node.js)
+  SendEmailWorkerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-sendEmailWorker'
+      Runtime: nodejs18.x
+      Handler: index.sendEmailWorker
+      Role: !GetAtt SendEmailWorkerLambdaRole.Arn
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref NodeLambdaS3Key
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref UserNotificationTopic
+      Timeout: 30
+      MemorySize: 512
+      Tags:
+        - Key: Project
+          Value: PragmaUsersAPI
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================
+  # 6. EVENT SOURCE MAPPING (SQS -> Lambda)
+  # ============================================
+  SendEmailWorkerEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt UserCreationQueue.Arn
+      FunctionName: !Ref SendEmailWorkerFunction
+      BatchSize: 1
+      Enabled: true
+
+  # ============================================
+  # 7. API GATEWAY HTTP API
+  # ============================================
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-api'
+      Description: Pragma Users HTTP API
+      ProtocolType: HTTP
+      Tags:
+        Project: PragmaUsersAPI
+        Environment: !Ref Environment
+
+  # Stage del API Gateway
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      Tags:
+        Project: PragmaUsersAPI
+        Environment: !Ref Environment
+
+  # ============================================
+  # 8. INTEGRACIONES API GATEWAY -> LAMBDAS
+  # ============================================
+
+  # Integración GET /users/{id}
+  GetUserIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetUserFunction.Arn}/invocations'
+      PayloadFormatVersion: '2.0'
+
+  GetUserRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'GET /users/{id}'
+      Target: !Sub 'integrations/${GetUserIntegration}'
+
+  GetUserPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetUserFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*'
+
+  # Integración POST /users
+  CreateUserIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CreateUserFunction.Arn}/invocations'
+      PayloadFormatVersion: '2.0'
+
+  CreateUserRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /users'
+      Target: !Sub 'integrations/${CreateUserIntegration}'
+
+  CreateUserPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CreateUserFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*'
+
+  # Integración PUT /users/{id}
+  UpdateUserIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${UpdateUserFunction.Arn}/invocations'
+      PayloadFormatVersion: '2.0'
+
+  UpdateUserRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'PUT /users/{id}'
+      Target: !Sub 'integrations/${UpdateUserIntegration}'
+
+  UpdateUserPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref UpdateUserFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*'
+
+  # Integración DELETE /users/{id}
+  DeleteUserIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${DeleteUserFunction.Arn}/invocations'
+      PayloadFormatVersion: '2.0'
+
+  DeleteUserRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'DELETE /users/{id}'
+      Target: !Sub 'integrations/${DeleteUserIntegration}'
+
+  DeleteUserPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DeleteUserFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*'
+
+  # ============================================
+  # 9. POLÍTICAS DE SEGURIDAD (Resource-Based)
+  # ============================================
+
+  # Política SQS - Solo createUser envía, solo sendEmailWorker recibe
+  UserCreationQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref UserCreationQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCreateUserToSendMessages
+            Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action:
+              - sqs:SendMessage
+            Resource: !GetAtt UserCreationQueue.Arn
+            Condition:
+              ArnEquals:
+                'aws:SourceArn': !GetAtt CreateUserFunction.Arn
+          - Sid: AllowSendEmailWorkerToReceive
+            Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action:
+              - sqs:ReceiveMessage
+              - sqs:DeleteMessage
+              - sqs:GetQueueAttributes
+            Resource: !GetAtt UserCreationQueue.Arn
+            Condition:
+              ArnEquals:
+                'aws:SourceArn': !GetAtt SendEmailWorkerFunction.Arn
+
+  # Política SNS - Solo sendEmailWorker puede publicar
+  UserNotificationTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref UserNotificationTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowSendEmailWorkerToPublish
+            Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action:
+              - sns:Publish
+            Resource: !Ref UserNotificationTopic
+            Condition:
+              ArnEquals:
+                'aws:SourceArn': !GetAtt SendEmailWorkerFunction.Arn
+
+# ============================================
+# OUTPUTS
+# ============================================
+Outputs:
+  ApiUrl:
+    Description: URL del API Gateway HTTP
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+    Export:
+      Name: !Sub '${AWS::StackName}-ApiUrl'
+
+  UsersTableName:
+    Description: Nombre de la tabla DynamoDB
+    Value: !Ref UsersTable
+    Export:
+      Name: !Sub '${AWS::StackName}-UsersTable'
+
+  UserCreationQueueUrl:
+    Description: URL de la cola SQS
+    Value: !Ref UserCreationQueue
+    Export:
+      Name: !Sub '${AWS::StackName}-QueueUrl'
+
+  UserNotificationTopicArn:
+    Description: ARN del tópico SNS
+    Value: !Ref UserNotificationTopic
+    Export:
+      Name: !Sub '${AWS::StackName}-TopicArn'
+
+  GetUserFunctionArn:
+    Description: ARN de la función getUser
+    Value: !GetAtt GetUserFunction.Arn
+
+  CreateUserFunctionArn:
+    Description: ARN de la función createUser
+    Value: !GetAtt CreateUserFunction.Arn
+
+  UpdateUserFunctionArn:
+    Description: ARN de la función updateUser
+    Value: !GetAtt UpdateUserFunction.Arn
+
+  DeleteUserFunctionArn:
+    Description: ARN de la función deleteUser
+    Value: !GetAtt DeleteUserFunction.Arn
+
+  SendEmailWorkerFunctionArn:
+    Description: ARN de la función sendEmailWorker
+    Value: !GetAtt SendEmailWorkerFunction.Arn
+

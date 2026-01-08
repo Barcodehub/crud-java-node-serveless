@@ -1,0 +1,15 @@
+# Archivos temporales de CloudFormation
+*.swp
+*.swo
+*~
+
+# Código empaquetado
+*.zip
+*.jar
+
+# Logs
+*.log
+
+# AWS
+.aws/
+
